@@ -3,7 +3,7 @@
 #+DESCRIPTION: Pratik's personal Emacs config.
 #+STARTUP: content
 
-* early-init.el
+* early-init
 ** Frame Settings
 #+begin_src emacs-lisp :tangle "~/.emacs.d/early-init.el"
 ;;; -*- lexical-binding: t; -*-
@@ -281,16 +281,8 @@ this stage of initialization."
 (setq package-enable-at-startup t) ;; setting it to nil requires package initialize and other stuff and its a lot slower to start.
 #+end_src
 
-** Transparency
-Enabling Transparency
-#+begin_src emacs-lisp :tangle "~/.emacs.d/early-init.el"
-;;(add-to-list 'default-frame-alist '(alpha . 95))
-#+end_src
-
-
-* TODO (rewrite it in useful segments) init.el
+* init
 ** Important things to load first.
-
 *** Adding the scripts directory to path
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
 ;;; -*- lexical-binding: t; -*-
@@ -341,9 +333,13 @@ TODO: need to make sure that all the org settings are in use-package org block. 
    org-special-ctrl-a/e t
    org-insert-heading-respect-content t
    org-edit-src-content-indentation 0
+   org-startup-with-inline-images t
 
    ;; Org styling
    org-hide-leading-stars nil
+
+   ;; for org-draw
+   org-image-actual-width nil
    )
 
    ;; make sure that in org-mode linebreaks are not inside links.
@@ -383,6 +379,9 @@ TODO: need to make sure that all the org settings are in use-package org block. 
   (setq org-imenu-depth 5) ;; layers of headings in imenu
   ;; note: in org for imenu to support it the first line has to be a first level heading and with exactly one space after the heading * heading not *  heading.
 
+  ;; org id setup to use timestamps as id
+  (setq org-id-ts-format "%Y%m%dT%H%M%S")
+  (setq org-id-method 'ts)
   ;; Pomodoro sound
   (setq org-clock-sound "~/dotfiles/emacs/.config/sounds/Interface.wav")
 
@@ -394,6 +393,10 @@ TODO: need to make sure that all the org settings are in use-package org block. 
     "Start a Pomodoro Timer."
     (interactive)
     (org-timer-set-timer 25)) ;; Start a 25-min timer
+
+  ;; plantuml requries grahpviz (in mingw) and plantuml.jar and java
+  (setq org-plantuml-jar-path "~/PlantUML/plantuml-1.2026.10.jar")
+  (add-to-list 'org-src-lang-modes '("plantuml" . plantuml))
 
   ;; make org recognize emphasis markers with "n" newlines.
   (setcar (nthcdr 4
@@ -420,7 +423,9 @@ TODO: need to make sure that all the org settings are in use-package org block. 
   (org-babel-do-load-languages
    'org-babel-load-languages
    '((python . t)
-     (emacs-lisp . t)))
+     (emacs-lisp . t)
+     (shell . t)
+     (plantuml . t)))
 
   (setq org-confirm-babel-evaluate nil)
   )
@@ -445,11 +450,15 @@ TODO: need to make sure that all the org settings are in use-package org block. 
     org-agenda
     org-capture
     org-tempo
+    org-node
+    citar
+    citar-org-node
     ready-player
     corfu
     yasnippet
     yasnippet-snippets
-    completion-preview)
+    completion-preview
+    ultra-scroll)
   "Packages to load incrementally after startup.")
 
 (defun my/load-packages-incrementally ()
@@ -556,111 +565,6 @@ This gives you spaced repetition with automatic rescheduling and seamless naviga
         )))
 #+end_src
 
-*** TODO  org DnD image Advice
-- Note taken on [2026-11-07 Sat 23:41] \\
-  there was something related to this in emacs 31
-- Note taken on [2026-11-04 Wed 22:25] \\
-  in reddit, there was a update on taking handwritten notes integration.
-  [[https://www.reddit.com/r/emacs/comments/1vponzm/orgdraw_drawing_inside_orgmode_using_tldraw/][org-draw]]
-This is a small code to automatically trim handwritten notes, when adding them.
-#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
-;;;; Config
-
-(defvar my/org-image-folder "~/notes/images/")
-(defvar my/dnd-already-handled nil)
-
-;;;; Utilities
-
-(defun my/is-image-file (file)
-  (let ((ext (downcase (or (file-name-extension file) ""))))
-    (member ext '("png" "jpg" "jpeg" "gif" "bmp" "tiff" "webp" "svg"))))
-
-(defun my/org--ensure-image-dir ()
-  (unless (file-directory-p my/org-image-folder)
-    (make-directory my/org-image-folder t)))
-
-(defun my/org--unique-file (filename)
-  (let* ((base (file-name-base filename))
-         (ext  (file-name-extension filename))
-         (ts   (format-time-string "%Y%m%d_%H%M%S")))
-    (format "%s_%s.%s" base ts ext)))
-
-;;;; Image handling
-
-(defun my/org-dnd-handle-image (uri)
-  (let* ((file (dnd-get-local-file-name uri))
-         (filename (my/org--unique-file
-                    (file-name-nondirectory file)))
-         (new-path (expand-file-name filename my/org-image-folder)))
-
-    (my/org--ensure-image-dir)
-
-    (call-process
-     "magick" nil nil nil
-     file
-     "-fuzz" "20%"
-     "-trim" "+repage"
-     "-strip"
-     new-path)
-
-    (insert (org-link-make-string (concat "file:" new-path)))))
-
-(defun my/org-dnd-insert-raw (uri)
-  (let ((file (dnd-get-local-file-name uri)))
-    (insert (org-link-make-string (concat "file:" file)))))
-
-;;;; Menu
-
-(defun my/org-dnd-image-menu (uri)
-  (pcase (read-char-choice
-          "[c] clean+insert  [i] insert raw  [o] org default: "
-          '(?c ?i ?o))
-    (?c (my/org-dnd-handle-image uri) t)
-    (?i (my/org-dnd-insert-raw uri) t)
-    (?o nil))) ;; fallback
-
-;;;; Core interception
-
-(defun my/dnd-handle-multiple-urls (orig &rest args)
-  "Intercept DND in Org mode for images only."
-
-  ;; IMPORTANT: reset state per event
-  (setq my/dnd-already-handled nil)
-
-  (let* ((window (nth 0 args))
-         (urls   (nth 1 args)))
-    (with-current-buffer (window-buffer window)
-      (if (and (derived-mode-p 'org-mode)
-               (= (length urls) 1))
-          (let* ((uri  (car urls))
-                 (file (dnd-get-local-file-name uri)))
-            (if (and file (my/is-image-file file))
-                (let ((handled (my/org-dnd-image-menu uri)))
-                  (if handled
-                      (setq my/dnd-already-handled t)
-                    (apply orig args)))
-              (apply orig args)))
-        (apply orig args)))))
-
-;;;; Block Org fallback ONLY when handled
-
-(defun my/org-dnd-block-fallback (orig &rest args)
-  (if my/dnd-already-handled
-      (progn
-        (setq my/dnd-already-handled nil)
-        nil) ;; block Org handler
-    (apply orig args)))
-
-;;;; Install
-
-(advice-add 'dnd-handle-multiple-urls :around
-            #'my/dnd-handle-multiple-urls)
-
-(with-eval-after-load 'org
-  (advice-add 'org--dnd-local-file-handler :around
-              #'my/org-dnd-block-fallback))
-#+end_src
-
 *** org-source-code programming support
 This is needed currently,
 https://github.com/joaotavora/eglot/issues/523 check if this issue is resolved then you can remove this code.
@@ -727,6 +631,7 @@ only useful if you are editing tex files.
 ;; (use-package auctex :ensure t :demand t)
 ;; (use-package cdlatex :ensure t :demand t)
 #+end_src
+
 ** Other things just so that org is loaded first
 *** Defining Variables
 AporeticSerifMonoNerdFont
@@ -736,8 +641,8 @@ FantasqueSansM Nerd Font - dosen't have great unicode support.
 (setq user-full-name "Pratik Mishra"
       user-mail-address "pratikmishra4979@gmail.com")
 (setq user-fixed-pitch-font "FantasqueSansM Nerd Font")
-(setq user-variable-pitch-font "FantasqueSansM Nerd Font Propo")
-(setq user-font-size 16)
+(setq user-variable-pitch-font "FantasqueSansM Nerd Font")
+(setq user-font-size 17)
 #+end_src
 
 *** Setting the default-directory
@@ -906,6 +811,9 @@ This makes sure the frame is made visible after dashboard is open.
 ;; lock *scratch* buffer so that its not killed accidentaly
 (with-current-buffer "*scratch*"
   (emacs-lock-mode 'kill))
+
+;; very useful with corfu, and other palces. with this tab completes.
+(setq tab-always-indent 'complete)
 #+end_src
 
 ** Avy
@@ -959,6 +867,15 @@ This makes sure the frame is made visible after dashboard is open.
          :map isearch-mode-map
          ("C-'"     . avy-isearch)
          ("M-j"     . avy-isearch)))
+#+end_src
+
+** Anju
+#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
+(use-package anju
+  :ensure t
+  :config
+  (anju-init) ;; turns on context-menu-mode
+  )
 #+end_src
 
 ** Break Mode
@@ -1429,6 +1346,7 @@ The order in this list controls the display order."
   :config
   (define-key completion-preview-active-mode-map (kbd "M-n") #'completion-preview-next-candidate)
   (define-key completion-preview-active-mode-map (kbd "M-p") #'completion-preview-prev-candidate)
+  (setq completion-preview-ignore-case t)
   (global-completion-preview-mode +1)
   ;;TODO coompletion preview mode messes with input fucniton in the repl this is a bug make a report on it.
   (add-hook 'comint-mode-hook (lambda () (completion-preview-mode -1)))
@@ -1617,14 +1535,53 @@ The order in this list controls the display order."
 
 ** Eglot
 Eglot (built-in client for the language server protocol)
+packages installed:
+uv, rassumfrassum, ruff, ty.
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
 (use-package eglot
   :ensure nil
   :hook (python-ts-mode . eglot-ensure)
   :config
-  (setq eglot-server-programs '((python-ts-mode . ("pyright-langserver" "--stdio"))))
+  ;; (setq eglot-server-programs '((python-ts-mode . ("rass" "--" "ty" "server" "--" "ruff" "server"))))
+  (setq eglot-server-programs '((python-ts-mode . ("rass" "--"
+                                                   "ty" "server" "--"
+                                                   "ruff" "server"
+                                                   :initializationOptions
+                                                   (:rass
+                                                    (:ruff
+                                                     (:settings
+                                                      (:codeAction
+                                                       (:fixViolation
+                                                        (:enable :json-false)
+                                                        :disableRuleComment
+                                                        (:enable :json-false))
+                                                       :fixAll :json-false
+                                                       :organizeImports :json-false))))))))
+  ;; (setq eglot-server-programs '((python-ts-mode . ("ty" "server"))))
   (setq eglot-sync-connect nil)
   (setq eglot-autoshutdown t))
+#+end_src
+
+** EMMS
+#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
+(use-package emms
+  :ensure t
+  :config
+  (require 'emms-setup)
+  (emms-minimalistic)
+
+  ;; Use mpv as the backend player
+  (setq emms-player-list '(emms-player-vlc))
+
+  ;; Default directory when adding files
+  (setq emms-source-file-default-directory "~/Music/")
+
+  :bind
+  (("C-c e m" . emms)              ; Open playlist buffer
+   ("C-c e p" . emms-pause)        ; Play / Pause
+   ("C-c e n" . emms-next)         ; Next track
+   ("C-c e P" . emms-previous)   ; Previous track
+   ))
 #+end_src
 
 ** Tree-Sitter
@@ -1788,25 +1745,6 @@ some errors are showing maybe .elc is corrupted.
 ** Flyspell
 downloaded hunspell
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
-;; (use-package ispell
-;;   :ensure nil
-;;   :config
-;;   (setq ispell-dictionary "en_US")
-;;   (setq ispell-quietly t)
-;;   (setq flyspell-issue-welcome-flag nil)
-;;   (setq flyspell-issue-message-flag nil)
-;;   (setq ispell-local-dictionary "en_US")
-;;   (setq ispell-extra-args '("-d" "en_US"))
-;;   (setq ispell-local-dictionary-alist
-;;         '(("en_US" "[A-Za-z]" "[^A-Za-z]" "[']" nil nil nil utf-8)))
-;;   (setq ispell-hunspell-dictionary-alist
-;;         '(("en_US"
-;;            "~/hunspell/en_US.aff"
-;;            "~/hunspell/en_US.dic"
-;;            "~/hunspell/.hunspell_en_US"
-;;            nil nil nil "utf-8")))
-;;   )
-
 (use-package ispell
   :ensure nil
   :init
@@ -1817,9 +1755,6 @@ downloaded hunspell
   (setq ispell-dictionary "en_US-large")
   (setq ispell-local-dictionary "en_US-large")
   (setq ispell-extra-args '("-d" "en_US-large" "-i" "utf-8"))
-  (setq ispell-local-dictionary-alist
-        '(("en_US-large" "[[:alpha:]]" "[^[:alpha:]]" "[']" nil ("-d" "en_US-large") nil utf-8)))
-
   ;; Keep your personal dictionary in your home folder
   (setq ispell-personal-dictionary (expand-file-name "~/.hunspell_en_US-large"))
   (setq ispell-quietly t))
@@ -1831,6 +1766,7 @@ downloaded hunspell
    :map flyspell-mode-map
    ("<mouse-3>" . flyspell-correct-word)
    ("<mouse-2>" . nil))
+  :hook (text-mode-hook . flyspell-mode)
   :init
   (which-key-add-key-based-replacements "C-c s" "Spell Check")
   :config
@@ -1856,8 +1792,8 @@ downloaded hunspell
                     :weight 'medium)
 
 ;; fallback if some unicode symbols are missing.
-(set-fontset-font t 'unicode "symbola" nil 'prepend)
-(set-fontset-font t 'emoji "Segoe UI Emoji" nil 'prepend)
+;; (set-fontset-font t 'unicode "symbola" nil 'prepend)
+;; (set-fontset-font t 'emoji "Segoe UI Emoji" nil 'prepend)
 (setq use-default-font-for-symbols nil)
 
 ;; Makes commented text and keywords italics.
@@ -1875,30 +1811,7 @@ downloaded hunspell
       (format "%s-%d" user-fixed-pitch-font user-font-size))
 
 (add-to-list 'default-frame-alist `(font . ,user-frame-font))
-(setq-default line-spacing 0.15) ;;default value was 0.06, 0.1,0.05
-#+end_src
-
-** Git bash utls
-This adds various utilitites to emacs without changing my system path.
-setenv makes it so that sub processes can also see the path.
-
-#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
-(defun my/add-to-path (dir)
-  "Add DIR to `exec-path' and PATH if not already present."
-  (unless (member dir exec-path)
-    (add-to-list 'exec-path dir))
-  (unless (member dir (split-string (getenv "PATH") path-separator t))
-    (setenv "PATH" (concat dir path-separator (getenv "PATH")))))
-
-(dolist (dir '("C:/Users/PRATIK/scoop/apps/mpv/0.41.0"
-               "C:/Users/PRATIK/scoop/shims"
-               "C:/Program Files/Git/usr/bin"
-               "C:/Program Files/ImageMagick-7.1.1-Q16-HDRI"
-               "C:/Users/PRATIK/AppData/Local/Programs/Xournal++/bin"
-               "C:/msys64/ucrt64/bin"
-               "C:/msys64/usr/bin" ;; for grep to use msys one
-               ))
-  (my/add-to-path dir))
+(setq-default line-spacing nil) ;;default value was 0.06, 0.1,0.05, 0.15
 #+end_src
 
 ** Highlight goodies
@@ -1988,8 +1901,7 @@ outline nodes. also other focus mode features which can be explored later.
          ("<f9>" . logos-focus-mode)))
 #+end_src
 
-** TODO (is it necessary ?) Modeline
-This is the current modeline setup slowly build it up using the funcitons in pratik-modeline.el.
+** Modeline
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
 (use-package pratik-modeline
   :ensure nil
@@ -2020,6 +1932,38 @@ This is the current modeline setup slowly build it up using the funcitons in pra
           " ")))
 #+end_src
 
+** Org-citar
+#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
+(use-package citar
+  :ensure t
+  :after org
+  :custom
+  (org-cite-global-bibliography '("~/notes/References/My Library/My Library.bib"))
+  (org-cite-insert-processor 'citar)
+  (org-cite-follow-processor 'citar)
+  (org-cite-activate-processor 'citar)
+  (citar-bibliography org-cite-global-bibliography)
+  ;; optional: org-cite-insert is also bound to C-c C-x C-@
+  :bind
+  (:map org-mode-map
+        :package org
+        ("C-c b" . nil)
+        ("C-c b i" . #'org-cite-insert)
+        ("C-c b o" . nil)
+        ("C-c b o r" . #'citar-open-entry)
+        ("C-c b o n" . #'citar-open-note)))
+
+(use-package citar-org-node
+  :ensure t
+  :after (citar org-node)
+  :bind
+  (:map org-mode-map
+        :package org
+        ("C-c b r" . citar-org-node-add-refs))
+  :config
+  (citar-org-node-mode 1))
+#+end_src
+
 ** org-draw
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
 (use-package org-draw
@@ -2028,7 +1972,8 @@ This is the current modeline setup slowly build it up using the funcitons in pra
   :config
   (setq org-draw-figure-background 'white)
   ;; what would be a good pixel width ??
-  (setq org-draw-insert-attr-width nil))
+  (setq org-draw-insert-attr-width nil)
+  (setq org-draw-insert-attr-width 700))
 #+end_src
 
 ** org-node
@@ -2047,7 +1992,8 @@ This is the current modeline setup slowly build it up using the funcitons in pra
   (with-eval-after-load 'org
     (keymap-set org-mode-map "M-o n" org-node-org-prefix-map))
   :config
-  (org-node-cache-mode))
+  (org-node-cache-mode)
+  (org-node-complete-at-point-mode))
 #+end_src
 
 ** Outline Mode
@@ -2060,9 +2006,42 @@ This is the current modeline setup slowly build it up using the funcitons in pra
   (outline-minor-mode-prefix "\C-c\C-o"))
 #+end_src
 
+** Path
+This adds various utilitites to emacs without changing my system path.
+setenv makes it so that sub processes can also see the path. its better
+to use urct64 packages for emacs, do not use msys native tools.
+
+#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
+(defun my/add-to-path (dir)
+  "Add DIR to `exec-path' and PATH if not already present."
+  (unless (member dir exec-path)
+    (add-to-list 'exec-path dir))
+  (unless (member dir (split-string (getenv "PATH") path-separator t))
+    (setenv "PATH" (concat dir path-separator (getenv "PATH")))))
+
+(dolist (dir '("C:/Users/PRATIK/scoop/apps/mpv/0.41.0"
+               "C:/Users/PRATIK/scoop/shims"
+               "C:/Users/PRATIK/.local/bin"
+               "C:/Program Files/ImageMagick-7.1.1-Q16-HDRI"
+               "C:/Users/PRATIK/AppData/Local/Programs/Xournal++/bin"
+               "C:/msys64/ucrt64/bin"
+               ))
+  (my/add-to-path dir))
+#+end_src
+
+** PlantUML
+#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
+(use-package plantuml-mode
+  :ensure t
+  :mode ("\\.puml\\'" "\\.plantuml\\'" "\\.pu\\'")
+  :custom
+  (plantuml-jar-path "~/PlantUML/plantuml-1.2026.10.jar")
+  (plantuml-default-exec-mode 'jar)
+  (plantuml-output-type "svg"))
+#+end_src
+
 ** Proced
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
-
 ;;; │ PROCED
 (use-package proced
   :ensure nil
@@ -2073,55 +2052,45 @@ This is the current modeline setup slowly build it up using the funcitons in pra
   ;; (proced-auto-update-interval 10)
   (proced-descent t)
   (proced-filter 'user) ;; We can change interactively with `s'
+  :config
+  (set-face-attribute 'header-line nil :inherit 'fixed-pitch)
 )
 #+end_src
 
 ** Python-Mode
+switching to uv and ty has been very helpful for venv management.
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
 (use-package python
   :ensure nil
   :config
   (setq python-indent-guess-indent-offset nil)
-  (setq python-shell-interpreter "C:/Users/PRATIK/AppData/Local/Programs/Python/Python314/python.exe" )
-  (setq python-interpreter "C:/Users/PRATIK/AppData/Local/Programs/Python/Python314/python.exe"))
-#+end_src
-
-*** TODO (remove this) Python-Venv
-- Note taken on [2026-06-07 Sun 23:28] \\
-  You can use .dir-locals.el for each project. Repl is easy to configure but the shell launch configuration is cumbersome. this seems tought and time consuming.here are few resources to look at later
-  https://www.reddit.com/r/emacs/comments/1k6corx/small_bashrc_and_elisp_tricks_to_auto_activate/
-  https://github.com/jorgenschaefer/pyvenv/blob/master/pyvenv.el
-
-  this is from a person who replied to me on this post:
-  https://www.reddit.com/r/emacs/comments/1tylkdz/projectx_revived_with_emacs_30_support/
-  https://github.com/alberti42/emacs-config/blob/6f94517695e8e21de151a3e2182137417f988040/pyenv-config.el#L1
-
-  finally:
-  https://dalanicolai.github.io/posts/fixing-org-mode-coding-assistance/#introduction
-#+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
-(use-package pyvenv :ensure t
-  :hook (python-ts-mode . pyvenv-mode))
+  (let ((uv-exe "C:/Users/PRATIK/AppData/Local/Microsoft/WinGet/Links/uv.exe"))
+  (setq python-shell-interpreter uv-exe
+        python-shell-interpreter-args "run python -i"
+        python-interpreter uv-exe
+        python-interpreter-args "run python")))
 #+end_src
 
 ** Reader
+- Note taken on [2026-11-17 Tue 17:12] \\
+  there is an issue when the pdf has multiple size pages
 Emacs reader, works really well
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
-(use-package reader
+(use-package emureader
   :ensure t
-  :vc (:url "https://codeberg.org/MonadicSheep/emacs-reader")
-  :mode (("\\.pdf\\'" . reader-mode)
-         ("\\.epub\\'" . reader-mode)
-         ("\\.mobi\\'" . reader-mode)
-         ("\\.fb2\\'" . reader-mode)
-         ("\\.xps\\'" . reader-mode)
-         ("\\.cbz\\'" . reader-mode)
-         ("\\.odt\\'" . reader-mode)
-         ("\\.ods\\'" . reader-mode)
-         ("\\.odp\\'" . reader-mode)
-         ("\\.odg\\'" . reader-mode)
-         ("\\.docx\\'" . reader-mode)
-         ("\\.pptx\\'" . reader-mode)
-         ("\\.xlsx\\'" . reader-mode))
+  :mode (("\\.pdf\\'" . emureader-mode)
+         ("\\.epub\\'" . emureader-mode)
+         ("\\.mobi\\'" . emureader-mode)
+         ("\\.fb2\\'" . emureader-mode)
+         ("\\.xps\\'" . emureader-mode)
+         ("\\.cbz\\'" . emureader-mode)
+         ("\\.odt\\'" . emureader-mode)
+         ("\\.ods\\'" . emureader-mode)
+         ("\\.odp\\'" . emureader-mode)
+         ("\\.odg\\'" . emureader-mode)
+         ("\\.docx\\'" . emureader-mode)
+         ("\\.pptx\\'" . emureader-mode)
+         ("\\.xlsx\\'" . emureader-mode))
   :config
   ;; auto makes the images blurry
   (setopt image-scaling-factor 1.0))
@@ -2240,6 +2209,7 @@ for html viewing defaults, used in elfeed aswell.
             :rev latest)
   :config
   (ef-themes-take-over-modus-themes-mode)
+  (setq ef-themes-to-toggle '(ef-autumn ef-cyprus))
   (defun my/ef-theme-by-time ()
     (let ((hour (string-to-number (format-time-string "%H"))))
       (if (or (>= hour 17) (< hour 5))
@@ -2304,6 +2274,7 @@ and works choppily on windows.
   (setq scroll-conservatively 1000) ;; makes it scroll slowly
   (setq scroll-margin 3) ;; scrolls only if i go below last 3 lines, 3 so that the minibuffer resize does not automatically scroll
   :config
+  (pixel-scroll-precision-mode 1)
   (ultra-scroll-mode 1))
 #+end_src
 
@@ -2327,7 +2298,13 @@ and works choppily on windows.
 ** Visual Upgrades
 The following settings are simple modes that are enabled (or disabled) so that Emacs functions more like you would expect a proper editor/IDE to function.
 #+begin_src emacs-lisp :tangle "~/.emacs.d/init.el"
-(pixel-scroll-precision-mode 1) ;; smooth scrolling
+;; Pixel precision mode is nice, it solves the scrolling issue. The only problem
+;; is that because I have set scroll conservatively to 3 this whenever I use a
+;; mouse to scroll conflicts with the pixel precision modes so there is a
+;; flicker ultra scroll mode has a solution for this in a way it hides cursor
+;; when you are scrolling through the buffer so currently I am using ultra
+;; scroll mode.
+;; (pixel-scroll-precision-mode 1)
 
 ;; you can select text and delete it by typing.
 ;; but by doing so, if you are using electric pair mode,
@@ -2338,7 +2315,7 @@ The following settings are simple modes that are enabled (or disabled) so that E
 (defalias 'yes-or-no-p 'y-or-n-p) ;; y and n instead of yes or no.
 (setq ring-bell-function 'ignore)
 (setq visible-bell t)
-(mouse-avoidance-mode 'banish) ;; banish the mouse lol.
+(mouse-avoidance-mode 'proteus) ;; banish the mouse lol.
 #+end_src
 
 ** Vertico + orderless + embark setup
@@ -2358,15 +2335,18 @@ The following settings are simple modes that are enabled (or disabled) so that E
   (setq vertico-resize 'fixed) ;; makes it windows scroll less
   (setq vertico-multiform-commands
       '((embark-prefix-help-command grid (:not unobtrusive))
-        (embark-act grid (:not unobtrusive))))
-  (vertico-multiform-mode)
-  )
+        (embark-act grid (:not unobtrusive))
+        (org-cite-insert (:not unobtrusive))
+        (citar-org-node-add-refs (:not unobtrusive))
+        ))
+  (vertico-multiform-mode))
+
 
 ;;; COMPLETION
 (use-package orderless
   :ensure t
   :init
-  (setq completion-styles '(orderless basic substring initials partial-completion flex))
+  (setq completion-styles '(orderless basic substring partial-completion initials flex))
   )
 
 ;; added it back as emabark is useful when we want to perform actions on the file.
@@ -2501,7 +2481,6 @@ org-emphasize
 org-emphasize is an important thing.
 M-/ is inbuilt dabbrev, so big words or things in the buffer you have once typed
 can be filled automatically.
-
 
 # Local Variables:
 # eval: (highlight-until-save-mode 1)
